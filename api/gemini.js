@@ -1,5 +1,6 @@
 // ── Gemini models (V27) ───────────────────────────────────
 const { ipTag } = require('../lib/guard.js');
+const { closedNow, QUOTA_MSG } = require('../lib/gate.js');
 const { orderFrom, chosenOf, nextStatus, coolOrder } = require('../lib/ai-status.js');
 // โมเดลฟรีของ Google (หน้าราคา 2026-10-15) เรียงตามลำดับที่ลอง — ชุดเดียวกับ customshub D65.
 // ค่าเริ่มต้นเมื่อยังไม่ได้ตั้งลำดับใน customshub (D123) — Google เปลี่ยนรุ่นฟรีเมื่อไหร่ แก้ลำดับที่ customshub ได้เลย ไม่ต้อง push
@@ -304,6 +305,9 @@ module.exports = async function handler(req, res) {
   if (origin && !isAllowedOrigin) {
     return res.status(403).json({ success: false, error: 'Origin not allowed' });
   }
+
+  // V42 (customshub D134): closed by the usage schedule → the same answer as a real quota-out; the page shows its sloth popup
+  if (await closedNow(req, 'read')) return res.status(429).json({ success: false, error: QUOTA_MSG, quota: true, manual: false });
 
   const keys = getApiKeys();
   if (keys.length === 0) {

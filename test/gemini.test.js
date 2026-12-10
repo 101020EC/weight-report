@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { install, call } = require('./fake-firestore.js');
 
 const fake = install();
+fake.main.store.set('settings/schedule', { mode: 'open' }); // V42: not about the usage schedule
 process.env.GEMINI_API_KEY_1 = 'KEY-ONE-SECRET';
 const gemini = require('../api/gemini.js');
 const img = { mimeType: 'image/jpeg', data: 'AAAA' };

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { install, call } = require('./fake-firestore.js');
 
 const { main, chub } = install();
+main.store.set('settings/schedule', { mode: 'open' }); // V42: these tests are about the app, not the usage schedule
 const summary = require('../api/summary.js');
 const notify = require('../api/notify.js');
 

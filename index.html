@@ -111,6 +111,7 @@ body{
 .preview-remove{position:absolute;top:3px;right:3px;width:18px;height:18px;background:rgba(0,0,0,0.65);color:white;border:none;border-radius:50%;cursor:pointer;font-size:11px;display:flex;align-items:center;justify-content:center;}
 .btn{height:40px;box-sizing:border-box;padding:10px 18px;border-radius:0.875rem;border:none;font-size:16px;font-weight:600;cursor:pointer;transition:opacity 0.15s,transform 0.05s,box-shadow 0.15s;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-family:inherit;}
 .btn:hover{opacity:0.92;}.btn:active{transform:translateY(1px);}.btn:disabled{opacity:0.45;cursor:not-allowed;}
+.btn.btn-off,.btn.btn-off:disabled{background:#D1D5DB!important;color:#6B7280!important;border-color:#D1D5DB!important;box-shadow:none!important;opacity:1;filter:grayscale(1);} /* V42 Q5: switched off in Hub */
 .btn-primary{background-image:linear-gradient(135deg,var(--orange-mid),var(--orange-deep));color:white;box-shadow:var(--shadow-btn);}
 .btn-secondary{background:white;color:var(--ink);border:1px solid var(--line);}
 .btn-secondary:hover{background:#FBF8F4;border-color:var(--orange-mid);}
@@ -1145,9 +1146,17 @@ function isQuotaResponse(resp,text){
   try{ return !!JSON.parse(text).quota; }catch(e){ return false; }
 }
 
-function showQuotaLimitModal(){
+// V42: noManual = the answer said there is no Manual way round (usage schedule closed) → the popup has ปิด only
+function showQuotaLimitModal(noManual){
   const m = document.getElementById('quotaLimitModal');
-  if(m) m.style.display = 'flex';
+  if(!m) return;
+  const b=document.getElementById('quotaManualBtn'), hint=document.getElementById('quotaHint');
+  if(b) b.style.display = noManual ? 'none' : '';
+  if(hint) hint.textContent = noManual || !appFlags.manual
+    ? '(โควต้าใช้งานฟรีประจำวันหมดแล้ว กรุณาลองใหม่ภายหลังครับ)'
+    : '(โควต้าใช้งานฟรีประจำวันหมดแล้ว สามารถกด Manual เพื่อกรอกข้อมูลเองได้เลยครับ)';
+  applyAppFlags();
+  m.style.display = 'flex';
 }
 
 function closeQuotaModal(){
@@ -1156,9 +1165,33 @@ function closeQuotaModal(){
 }
 
 function closeQuotaModalAndManual(){
+  if(!appFlags.manual) return;
   closeQuotaModal();
   manualEntry();
 }
+
+// ── V42 (customshub D134 Q3/Q5): Manual / ดึงจากสรุปผล switched in Hub › Setting › แอปพลิเคชัน › Weight-report ──
+// off = the button stays, greyed and does nothing. Read once per page load; unreadable → both on (today's behaviour).
+let appFlags={manual:true,teamPull:true};
+function setFlagBtn(id,on){
+  const b=document.getElementById(id); if(!b) return;
+  b.disabled=!on; b.classList.toggle('btn-off',!on);
+  if(b.dataset.t0===undefined) b.dataset.t0=b.title||'';
+  b.title = on ? b.dataset.t0 : 'ปิดการใช้งานอยู่';
+}
+function applyAppFlags(){
+  setFlagBtn('manualBtn',appFlags.manual);
+  setFlagBtn('quotaManualBtn',appFlags.manual);
+  setFlagBtn('teamManualOpenBtn',appFlags.teamPull);
+}
+async function loadAppFlags(){
+  try{
+    const j=await sumApi('flags'); // customshub's copy answers through its bridge (admin: both on)
+    appFlags={manual:j.manual!==false,teamPull:j.teamPull!==false};
+  }catch(e){}
+  applyAppFlags();
+}
+document.addEventListener('DOMContentLoaded',loadAppFlags);
 
 function showPayloadTooLargeModal(){
   const m = document.getElementById('payloadTooLargeModal');
@@ -1185,13 +1218,14 @@ async function runReadImages(isFinal=false){
     document.getElementById('loadingText').textContent='กำลังส่งไปยัง Gemini AI...';
     const resp=await fetch('/api/gemini',{
       method:'POST',
-      headers:{'Content-Type':'application/json'},
+      headers:{'Content-Type':'application/json','X-Device-Id':sumDeviceId()}, // V42: closed-time alerts count per device
       body:JSON.stringify({type:'weight',images:imagesData})
     });
     if(!resp.ok){
       const errText=await resp.text();
       if(isQuotaResponse(resp,errText)){
-        showQuotaLimitModal();
+        let noManual=false; try{ noManual=JSON.parse(errText).manual===false; }catch(e){}
+        showQuotaLimitModal(noManual);
         return 'QUOTA';
       }
       if(resp.status === 413 || errText.includes('413') || errText.includes('FUNCTION_PAYLOAD_TOO_LARGE') || errText.includes('Payload Too Large') || errText.includes('TOO_LARGE')){
@@ -1310,6 +1344,7 @@ async function readImages(){
 }
 
 function manualEntry(){
+  if(!appFlags.manual) return; // V42 Q5
   // ข้ามการอ่านด้วย Gemini — ไปหน้าตรวจสอบและแก้ไขข้อมูลโดยตรง
   document.getElementById('card-edit').style.display='block';
   if(document.getElementById('card-table-section')) document.getElementById('card-table-section').style.display='block';
@@ -3601,6 +3636,7 @@ function drawSummaryCanvas(shift,groups,opts){
 
 // ── รายงานตรวจทีมแบบ Manual: ดึงใบขนจากเมนูสรุปผล (V19 Q1/Q2) ─────
 function openTeamManual(){
+  if(!appFlags.teamPull) return; // V42 Q5
   if(!sumToken()){ openPinModal(openTeamManual); return; }
   const today=document.getElementById('teamReportDate')?.value || localTodayIso();
   openSumModal(`<h3>นำเข้าจากเมนูสรุปผล</h3><div class="sub">เลือกวันที่ แล้วเลือกใบขนที่จะใส่ในรายงาน</div>
@@ -4315,12 +4351,12 @@ async function saveFiles(files){
     <p style="margin:0 0 8px;font-size:0.95rem;color:var(--gray-700);line-height:1.5;font-weight:600;">
       Sorry, the free Gemini AI daily quota limit has been exhausted. Please try again tomorrow!
     </p>
-    <p style="margin:0 0 20px;font-size:0.85rem;color:var(--gray-500);line-height:1.4;">
+    <p id="quotaHint" style="margin:0 0 20px;font-size:0.85rem;color:var(--gray-500);line-height:1.4;">
       (โควต้าใช้งานฟรีประจำวันหมดแล้ว สามารถกด Manual เพื่อกรอกข้อมูลเองได้เลยครับ)
     </p>
     <div style="display:flex;gap:10px;">
       <button type="button" class="btn" onclick="closeQuotaModal()" style="flex:1;background:#F3F4F6;color:#4B5563;border:1px solid #D1D5DB;padding:10px;font-weight:600;">ปิด</button>
-      <button type="button" class="btn btn-primary" onclick="closeQuotaModalAndManual()" style="flex:1;padding:10px;font-weight:700;">Manual</button>
+      <button type="button" class="btn btn-primary" id="quotaManualBtn" onclick="closeQuotaModalAndManual()" style="flex:1;padding:10px;font-weight:700;">Manual</button>
     </div>
   </div>
 </div>

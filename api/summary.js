@@ -14,6 +14,7 @@
 const crypto = require('crypto');
 const { originOk, ipTag } = require('../lib/guard.js');
 const { cleanAiRead, readlogDoc } = require('../lib/readlog.js');
+const { closedNow, loadSchedule, QUOTA_MSG } = require('../lib/gate.js');
 const { initializeApp, cert, getApps } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 
@@ -325,6 +326,8 @@ async function audit(req, action, id, before = null, after = null) {
 // ── actions ─────────────────────────────────────────────────
 const actions = {
   async submit(req, body) {
+    // V42 (customshub D134): closed by the usage schedule → answer like a quota-out
+    if (await closedNow(req, 'submit')) throw new HttpError(429, QUOTA_MSG, false, { quota: true, manual: false });
     const fields = recordFields(body);
     const vehicles = (Array.isArray(body.vehicles) ? body.vehicles : []).slice(0, 50).map(v => ({
       plate: text(v && v.plate, 'ทะเบียนรถ', 40, false),
@@ -563,6 +566,18 @@ const actions = {
   // against it. Only plate, times used, recent empty weights and scale weighings (D122); no slips. customshub not set up → empty list.
   // V33 (WR-SEC-05): the weighing page has no login (owner's decision), so the list stays public — but only to our own page
   // (Origin), and one read of customshub per 5 minutes per instance, so outside calls cannot burn customshub's read quota.
+  // V42 (customshub D134 R2): Hub's own ใบชั่ง asks here before a member's read / submit, so one schedule, one count and one
+  // Telegram cover both. `by` = the member's e-mail (shown in the log). Closed → the quota answer.
+  async attempt(req, body) {
+    const kind = body.kind === 'submit' ? 'submit' : 'read';
+    if (await closedNow(req, kind, Date.now(), String(body.by || '').slice(0, 120))) throw new HttpError(429, QUOTA_MSG, false, { quota: true, manual: false });
+    return { ok: true };
+  },
+  // V42 Q5: the ชั่งน้ำหนัก page's Manual / ดึงจากสรุปผล buttons (set in Hub); only these two flags, never the schedule
+  async flags() {
+    const s = await loadSchedule();
+    return { manual: s.manual, teamPull: s.teamPull };
+  },
   async plates(req) {
     if (!originOk(req)) throw new HttpError(403, 'ไม่อนุญาต');
     if (platesCache && Date.now() - platesCache.at < PLATES_TTL_MS) return platesCache.out;
@@ -578,7 +593,7 @@ const actions = {
   },
 };
 
-const PUBLIC_ACTIONS = new Set(['submit', 'login', 'plates']);
+const PUBLIC_ACTIONS = new Set(['submit', 'login', 'plates', 'flags', 'attempt']);
 const PLATES_TTL_MS = 5 * 60 * 1000;
 const REPORT_INFO_MAX = 100;
 let platesCache = null;
