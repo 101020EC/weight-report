@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
 <meta name="color-scheme" content="light">
 <meta name="supported-color-schemes" content="light">
 <link rel="icon" type="image/png" href="/icons/icon-192.png">
@@ -227,6 +227,8 @@ table.dt tbody td input.changed{border-color:var(--orange-mid);background:#FFFDF
 .chip.active.c-orange{background-image:linear-gradient(135deg,var(--orange-mid),var(--orange-deep));box-shadow:0 8px 18px -10px rgba(232,105,26,0.6);}
 .chip.active.c-pink{background-image:linear-gradient(135deg,#EC4899,#DB2777);box-shadow:0 8px 18px -10px rgba(219,39,119,0.6);}
 .chip-group.invalid .chip{border-color:#E7A6A6;}
+/* V43: no page zoom — double-tap off everywhere (slip image keeps its own pinch, touch-action:none) */
+html{touch-action:manipulation;}
 /* Safari single-tap fix — ครอบคลุมทุก interactive element */
 *, *::before, *::after {
   -webkit-tap-highlight-color: transparent;
@@ -542,7 +544,7 @@ details[open]>.m-total .chev{transform:rotate(45deg);}
 .tm-pick{display:flex;align-items:center;gap:8px;cursor:pointer;min-width:0;}
 .tm-fields{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:8px;padding-left:26px;}
 .tm-f{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--ink-soft,#8A857D);min-width:0;}
-.tm-f input{width:100%;box-sizing:border-box;padding:7px 10px;border:1.5px solid var(--line,#ECE6DF);border-radius:10px;font:inherit;font-size:15px;color:var(--ink,#2B2A28);background:#fff;}
+.tm-f input{width:100%;box-sizing:border-box;padding:7px 10px;border:1.5px solid var(--line,#ECE6DF);border-radius:10px;font:inherit;font-size:16px; /* V43: <16px makes iOS zoom in on focus */color:var(--ink,#2B2A28);background:#fff;}
 .tm-f-sacks input{text-align:right;}
 .tm-item:last-child{border-bottom:none;}
 .tm-item input[type=checkbox]{width:20px;height:20px;accent-color:var(--orange);} /* V35: only the tick box, not the goods/sacks fields */
@@ -2152,6 +2154,11 @@ function applyFontScale(){
   document.documentElement.style.fontSize=base+'px';
 }
 function resetZoom(){ applyFontScale(); }
+
+// V43: ล็อกซูมทั้งแอป — iOS ไม่สน user-scalable=no เลยต้องกันท่าถ่างนิ้วเอง
+// รูปใบชั่ง (#slipModalImg) ยังซูมได้ เพราะซูมด้วยโค้ดของมันเอง (transform) ไม่ใช่ซูมหน้า
+['gesturestart','gesturechange','gestureend'].forEach(t=>document.addEventListener(t,e=>e.preventDefault(),{passive:false}));
+document.addEventListener('touchmove',e=>{ if(e.touches.length>1) e.preventDefault(); },{passive:false});
 
 // ตรวจ keyboard dismiss
 if(window.visualViewport){
