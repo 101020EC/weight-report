@@ -1,6 +1,6 @@
 # V43 — Lock zoom on mobile (grill started 2026-12-11)
 
-**Status: LIVE 2026-12-11** (not yet tried on a real iPhone)
+**Status: LIVE 2026-12-11** — owner confirmed on iPhone same day
 
 ## Owner's ask
 "ในมือถือหน้ารายงานซูมได้หรอ มีหน้าไหนซูมได้อีกบ้าง"
