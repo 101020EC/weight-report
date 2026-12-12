@@ -4391,8 +4391,8 @@ async function saveFiles(files){
   <!-- ไม่มีแถบหัว ไม่มีแถบท้าย ไม่มีปุ่ม — เหลือแค่รูปใบชั่งที่ครอปแล้ว -->
   <img id="slipModalImg" src="" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:10px;border:3px solid #fff;box-shadow:0 12px 40px rgba(0,0,0,0.45);touch-action:none;cursor:default;will-change:transform;background:#fff;" alt="ใบชั่งน้ำหนัก" />
 </div>
-<!-- customshub D97 Q8: the team's plate list (kept in customshub, read-only here). After a Gemini read: a plate one character off a known
-     one (or two off but with that truck's empty weight) is corrected silently; a known plate + its own empty weight → both green (screen only);
+<!-- customshub D97 Q8: the team's plate list (kept in customshub, read-only here). After a Gemini read: an unknown plate at most two
+     characters off a known one that has this empty weight gets a "!" suggesting it (V44: never changed silently, nothing when the weight differs); a known plate + its own empty weight → both green (screen only);
      a known plate with another empty weight → a character-sized yellow "!" in the corner, tap → "ครั้งก่อน …", tap to use it. Rows never grow.
      Rules are a copy of customshub src/weight/plates.js checkRow — change both together.
      customshub D122 (V36): trucks weighed empty on the scale (`scale`, imported by the admin in customshub): green only within ±100 kg of a
@@ -4406,6 +4406,10 @@ async function saveFiles(files){
 .pl-pop-line{display:block;margin:0;padding:4px 8px;border:0;border-radius:6px;background:#fff4c2;color:#6b4600;font:600 13px/1.3 'Sarabun',sans-serif;white-space:nowrap;text-align:left;cursor:pointer;}
 .pl-dot.pl-red{background:#d93025;color:#fff;}
 .pl-pop-line.pl-pop-scale{background:#fde2e0;color:#a3150c;}
+.pl-pop-line small{display:block;font-size:12px;font-weight:400;}
+/* the box under the last row must not be cut by the table's rounded wrapper */
+.table-wrap:has(.pl-pop),table.dt:has(.pl-pop){overflow:visible!important;}
+table.dt:has(.pl-pop) thead{clip-path:inset(0 round 12px 12px 0 0);}
 </style>
 <script>
 (function(){
@@ -4420,7 +4424,7 @@ async function saveFiles(files){
   const nearScale=(p,empty)=>!!empty&&scaleOf(p).some(e=>Math.abs(kg(e.w)-empty)<=TOL);
   function checkRow(list,read){
     const key=plateKey(read.plate),empty=kg(read.empty);
-    const same={plate:read.plate||'',fixed:false,plateOk:false,emptyOk:false,hint:0,scale:null};
+    const same={suggest:null,plateOk:false,emptyOk:false,hint:0,scale:null};
     if(!key)return same;
     const judge=(p,out)=>{
       if(scaleOf(p).length){
@@ -4432,11 +4436,16 @@ async function saveFiles(files){
       const k=emptiesOf(p);if(empty&&k.includes(empty))return{...out,plateOk:true,emptyOk:true};return{...out,hint:empty&&k.length?lastEmpty(p):0};};
     const own=list.find(p=>plateKey(p.plate)===key);
     if(own)return judge(own,same);
-    const fix=p=>judge(p,{...same,plate:p.plate,fixed:true});
-    if(empty){const w=list.filter(p=>(emptiesOf(p).includes(empty)||nearScale(p,empty))&&dist(plateKey(p.plate),key)<=2);if(w.length===1)return fix(w[0]);}
-    const near=list.filter(p=>dist(plateKey(p.plate),key)===1);
-    return near.length===1?fix(near[0]):same;
+    if(!empty)return same;
+    const near=list.filter(p=>(emptiesOf(p).includes(empty)||nearScale(p,empty))&&dist(plateKey(p.plate),key)<=2);
+    if(near.length!==1)return same;
+    const p=near[0],match=emptiesOf(p).includes(empty)||scaleOf(p).some(e=>kg(e.w)===empty);
+    return{...same,suggest:{plate:p.plate,w:match?empty:kg(scaleOf(p).find(e=>Math.abs(kg(e.w)-empty)<=TOL).w),match}};
   }
+  const suggestNote=({w,match})=>`เคยชั่งรถเปล่า ${Number(w).toLocaleString('en-US')} ${match?'ตรงกัน':'ใกล้เคียงกัน'}`;
+  // V44: the declaration number under the table read as a truck ("plate" starts with A, no gross weight) → left out silently, kept in the read log
+  function splitDeclRows(vehicles){const keep=[],dropped=[];for(const v of vehicles||[])(/^A/.test(plateKey(v?.plate))&&!kg(v?.gross_weight)?dropped:keep).push(v);return{keep,dropped};}
+  const droppedLog=rows=>rows.slice(0,10).map(v=>({plate:String(v?.plate??'').slice(0,40),empty:String(v?.empty_weight??'').slice(0,20)}));
   let plates=null;
   const load=()=>plates||(plates=fetch('/api/summary',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'plates'})})
     .then(r=>r.ok?r.json():{plates:[]}).then(o=>{const l=o.plates||[];fillList(l);return l;}).catch(()=>{plates=null;return[];}));
@@ -4469,15 +4478,30 @@ async function saveFiles(files){
       td.classList.add('pl-warn');td.dataset.w=res.hint||'';td.dataset.sw=res.scale?res.scale.w:'';td.dataset.sd=res.scale?res.scale.d:'';
     }else if(dot){dot.remove();td.classList.remove('pl-warn');closePop();}
   }
-  async function checkRows(fix){
-    const list=await load();const fixes=[];
-    document.querySelectorAll('#vehicleBody tr').forEach((tr,row)=>{
+  // V44: a "!" in the plate cell for rows Gemini read; gone once someone types in that plate. Tap → floating line → tap to use the plate.
+  const askRows=new WeakSet();
+  function paintPlate(tr,suggest){
+    const plate=tr.querySelector('td:nth-child(2) input'),td=plate.closest('td');let dot=td.querySelector('.pl-dot');
+    if(!suggest){if(dot){dot.remove();td.classList.remove('pl-warn');if(pop&&td.contains(pop))closePop();}return;}
+    td.suggest=suggest;if(dot)return;
+    dot=document.createElement('span');dot.className='pl-dot';dot.textContent='!';dot.addEventListener('click',()=>openSuggest(tr,td,plate));
+    if(!td.suggestBound){td.suggestBound=true;plate.addEventListener('focus',()=>{if(td.querySelector('.pl-dot'))openSuggest(tr,td,plate);});}
+    td.classList.add('pl-warn');td.append(dot);}
+  function openSuggest(tr,td,plate){closePop();
+    const s=td.suggest,box=document.createElement('div'),b=document.createElement('button');box.className='pl-pop';b.type='button';b.className='pl-pop-line';
+    b.innerHTML=`ใช้ ${esc(s.plate)}<small>${esc(suggestNote(s))}</small>`;
+    b.addEventListener('pointerdown',e=>{e.preventDefault();
+      const row=[...document.querySelectorAll('#vehicleBody tr')].indexOf(tr);
+      if(aiRead)aiRead.fixes=[...aiRead.fixes.filter(f=>f.row!==row),{row,from:plate.value,to:s.plate}];
+      plate.value=s.plate;closePop();plate.dispatchEvent(new Event('input',{bubbles:true}));});
+    box.append(b);td.append(box);pop=box;}
+  async function checkRows(){
+    const list=await load();
+    document.querySelectorAll('#vehicleBody tr').forEach(tr=>{
       const plate=tr.querySelector('td:nth-child(2) input'),empty=tr.querySelector('td:nth-child(3) input');if(!plate||!empty)return;
-      let res=checkRow(list,{plate:plate.value,empty:empty.value});
-      if(res.fixed){if(fix){fixes.push({row,from:plate.value,to:res.plate});plate.value=res.plate;}else res={plateOk:false,emptyOk:false,hint:0,scale:null};}
-      paint(tr,res);
+      const res=checkRow(list,{plate:plate.value,empty:empty.value});
+      paint(tr,res);paintPlate(tr,askRows.has(tr)?res.suggest:null);
     });
-    return fixes;
   }
   // customshub D125 (V38): what Gemini read (same shape as the saved slip), the model that read it, the plate list's fixes and scale taps —
   // sent with the save so weight-ht keeps a read log (customshub Setting › บันทึกการอ่าน AI)
@@ -4497,10 +4521,13 @@ async function saveFiles(files){
       period:val('f_period'),dateIso:(()=>{try{return getFormDateIso();}catch(e){return'';}})(),declaredWeight:parseFloat(val('f_declared_weight').replace(/,/g,''))||0},vehicles};
   }
   for(const name of ['manualEntry','clearAllData']){const orig=window[name];if(orig)window[name]=function(...a){aiRead=null;return orig.apply(this,a);};}
-  let t;document.getElementById('vehicleBody')?.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(()=>checkRows(false),150);});
+  let t;document.getElementById('vehicleBody')?.addEventListener('input',e=>{
+    if(e.target.matches?.('td:nth-child(2) input')){const tr=e.target.closest('tr');askRows.delete(tr);paintPlate(tr,null);}
+    clearTimeout(t);t=setTimeout(checkRows,150);});
   const origPopulate=window.populateForm;
-  window.populateForm=function(data){origPopulate(data);aiRead={...pageRecord(),model:lastModel,fixes:[],scaleTaps:[]};
-    checkRows(true).then(f=>{if(aiRead)aiRead.fixes=f;}).catch(()=>{});};
+  window.populateForm=function(data){const{keep,dropped}=splitDeclRows(data.vehicles);origPopulate({...data,vehicles:keep});
+    aiRead={...pageRecord(),model:lastModel,fixes:[],scaleTaps:[],dropped:droppedLog(dropped)};
+    document.querySelectorAll('#vehicleBody tr').forEach(tr=>askRows.add(tr));checkRows().catch(()=>{});};
   const origAddRow=window.addRow;
   window.addRow=function(...a){origAddRow(...a);document.querySelector('#vehicleBody tr:last-child td:nth-child(2) input')?.setAttribute('list','plateList');};
   load();
