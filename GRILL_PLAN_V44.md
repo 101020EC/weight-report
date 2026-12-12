@@ -21,10 +21,10 @@ Hub's own log (customshub team/main/readlog) was not read.
   number under the table is not a truck. Catches 5 of the 7 logged rows; left: `72-16169` (no weights) and `A009 / 6912 / 7911` (see Q3).
 - **Q3: no format warning** — plates may start with 700 (owner 2026-12-12). `700-8492` added to the prompt's examples.
 
-## Built 2026-12-12 — NOT committed, NOT deployed
+## LIVE 2026-12-12 (96fa672, with customshub f9f7257 / Pages abe0e0a6)
 - index.html (copy of customshub plates.js / bridge.js, D139): `checkRow` returns `suggest` instead of changing the plate; "!" in the plate cell only
   for rows Gemini read, gone once someone types in that plate. `splitDeclRows` drops the rows before the form is filled.
 - Read log: `fixes` now = suggestions a person tapped; `dropped` = the rows left out. api/gemini.js: prompt lines.
-- Tests 30; customshub 545 (its test compares the inline copy here with plates.js). Both pages tried at 375 px with mock data; not with a real slip or Gemini.
+- Tests 30; customshub 544 (its test compares the inline copy here with plates.js). Both pages tried at 375 px with mock data; not with a real slip or Gemini.
 - Seen, not changed: at 375 px this page cuts plates ("71-77…") in desktop Chromium; customshub fixed the same table on 2026-11-09 (skin.css, ≤480 px).
 - Fixed while taking screenshots (both apps): the "!" box under the last row was cut by the table (`overflow:hidden`) → `:has(.pl-pop)` opens it. The empty-weight box had the same fault.
