@@ -568,8 +568,9 @@ const actions = {
   // (Origin), and one read of customshub per 5 minutes per instance, so outside calls cannot burn customshub's read quota.
   // V42 (customshub D134 R2): Hub's own ใบชั่ง asks here before a member's read / submit, so one schedule, one count and one
   // Telegram cover both. `by` = the member's e-mail (shown in the log). Closed → the quota answer.
+  // V45 Q3: kind 'manual' = the Manual button on the ชั่งน้ำหนัก page (weight-report and Hub's copy) asks before opening the form.
   async attempt(req, body) {
-    const kind = body.kind === 'submit' ? 'submit' : 'read';
+    const kind = ['submit', 'manual'].includes(body.kind) ? body.kind : 'read';
     if (await closedNow(req, kind, Date.now(), String(body.by || '').slice(0, 120))) throw new HttpError(429, QUOTA_MSG, false, { quota: true, manual: false });
     return { ok: true };
   },

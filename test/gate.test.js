@@ -83,3 +83,18 @@ test('attempt (Hub members): closed → 429 quota, logged under the e-mail, Tele
   setSchedule({ mode: 'open' });
   assert.deepEqual((await call(summary, { action: 'attempt', kind: 'read' })).body, { ok: true });
 });
+
+test('V45 attempt kind manual: closed → 429 quota manual:false, logged as manual, Telegram says Manual; unknown kind → read', async () => {
+  setSchedule({ mode: 'closed' });
+  await withFetch(async (sent) => {
+    const r = await call(summary, { action: 'attempt', kind: 'manual' }, { device: 'dev-manual-1' });
+    assert.deepEqual([r.status, r.body.quota, r.body.manual], [429, true, false]);
+    const row = [...main.store].filter(([k, v]) => k.startsWith('log/') && v.action === 'closed' && v.kind === 'manual');
+    assert.equal(row.length, 1);
+    assert.match(sent.at(-1), /กด Manual/);
+    await call(summary, { action: 'attempt', kind: 'evil' }, { device: 'dev-manual-2' });
+    assert.ok([...main.store].some(([k, v]) => k.startsWith('log/') && v.action === 'closed' && v.kind === 'read' && /dev-manual-2/.test(v.by)));
+  });
+  setSchedule({ mode: 'open' });
+  assert.deepEqual((await call(summary, { action: 'attempt', kind: 'manual' })).body, { ok: true });
+});

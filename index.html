@@ -1152,6 +1152,7 @@ function isQuotaResponse(resp,text){
 function showQuotaLimitModal(noManual){
   const m = document.getElementById('quotaLimitModal');
   if(!m) return;
+  if(noManual) manualClosed = true; // V45 Q2: closed → Manual grey for the rest of this visit
   const b=document.getElementById('quotaManualBtn'), hint=document.getElementById('quotaHint');
   if(b) b.style.display = noManual ? 'none' : '';
   if(hint) hint.textContent = noManual || !appFlags.manual
@@ -1167,7 +1168,7 @@ function closeQuotaModal(){
 }
 
 function closeQuotaModalAndManual(){
-  if(!appFlags.manual) return;
+  if(!appFlags.manual || manualClosed) return;
   closeQuotaModal();
   manualEntry();
 }
@@ -1175,6 +1176,7 @@ function closeQuotaModalAndManual(){
 // ── V42 (customshub D134 Q3/Q5): Manual / ดึงจากสรุปผล switched in Hub › Setting › แอปพลิเคชัน › Weight-report ──
 // off = the button stays, greyed and does nothing. Read once per page load; unreadable → both on (today's behaviour).
 let appFlags={manual:true,teamPull:true};
+let manualClosed=false; // V45 Q2: the server said the usage schedule is closed (after a read or a Manual tap)
 function setFlagBtn(id,on){
   const b=document.getElementById(id); if(!b) return;
   b.disabled=!on; b.classList.toggle('btn-off',!on);
@@ -1182,8 +1184,8 @@ function setFlagBtn(id,on){
   b.title = on ? b.dataset.t0 : 'ปิดการใช้งานอยู่';
 }
 function applyAppFlags(){
-  setFlagBtn('manualBtn',appFlags.manual);
-  setFlagBtn('quotaManualBtn',appFlags.manual);
+  setFlagBtn('manualBtn',appFlags.manual&&!manualClosed);
+  setFlagBtn('quotaManualBtn',appFlags.manual&&!manualClosed);
   setFlagBtn('teamManualOpenBtn',appFlags.teamPull);
 }
 async function loadAppFlags(){
@@ -1345,8 +1347,25 @@ async function readImages(){
   await readImagesWithRetry();
 }
 
-function manualEntry(){
-  if(!appFlags.manual) return; // V42 Q5
+// V45 Q3: Manual asks the server first — closed (usage schedule) → the same sloth popup as a read, counted as a closed attempt.
+// Network trouble → let the form open (submit is refused by the server while closed anyway).
+async function manualAllowed(){
+  try{
+    const r=await fetch('/api/summary',{method:'POST',headers:{'Content-Type':'application/json','X-Device-Id':sumDeviceId()},
+      body:JSON.stringify({action:'attempt',kind:'manual'})});
+    if(r.status===429){
+      let j={}; try{ j=await r.json(); }catch(e){}
+      if(j.quota){ showQuotaLimitModal(j.manual===false); return false; }
+    }
+  }catch(e){}
+  return true;
+}
+let manualBusy=false;
+async function manualEntry(){
+  if(!appFlags.manual||manualClosed||manualBusy) return; // V42 Q5 / V45 Q2
+  manualBusy=true;
+  let ok; try{ ok=await manualAllowed(); }finally{ manualBusy=false; }
+  if(!ok) return;
   // ข้ามการอ่านด้วย Gemini — ไปหน้าตรวจสอบและแก้ไขข้อมูลโดยตรง
   document.getElementById('card-edit').style.display='block';
   if(document.getElementById('card-table-section')) document.getElementById('card-table-section').style.display='block';
@@ -2481,13 +2500,18 @@ function autoCropWhiteDocument(img) {
     const prof = b.sep > a.sep ? profB : profA;
     const thr = b.sep > a.sep ? b.thr : a.thr;
 
-    const band = longestBand(prof, h, thr, Math.round(h * 0.02));
+    let band = longestBand(prof, h, thr, Math.round(h * 0.02));
+    // V45: ใบชั่งแถบเล็กบนโต๊ะไม้สว่าง (ธ.ค. 69) — แถบสว่างที่ยาวที่สุดคือพื้นโต๊ะ ไม่ใช่กระดาษ ป๊อปอัปเลยโชว์แต่ลายไม้
+    // เส้นตารางพิมพ์ของใบชั่งหาได้แน่นอนกว่า: ถ้าแถบที่ได้ไม่ครอบเส้นตาราง ให้ครอปตามตาราง (ขยายออกไปถึงขอบกระดาษ)
+    const grid = gridBand(medLum, h);
+    let minFrac = 0.12;
+    if (grid && !(band && band[0] <= grid[0] && band[1] >= grid[1])) { band = grid; minFrac = 0.05; }
     if (band) {
-      const inset = Math.max(1, Math.round((band[1] - band[0]) * 0.01));
+      const inset = band === grid ? 0 : Math.max(1, Math.round((band[1] - band[0]) * 0.01));
       const y0 = band[0] + inset, y1 = band[1] - inset;
       const len = y1 - y0;
       // ต้องได้แถบที่กว้างพอจะเป็นใบชั่ง และต้องตัดอะไรออกจริง ๆ ถึงจะคุ้มที่จะครอป
-      if (len > h * 0.12 && len < h * 0.97) {
+      if (len > h * minFrac && len < h * 0.97) {
         const realOrigW = img.naturalWidth || img.width;
         const realOrigH = img.naturalHeight || img.height;
         const srcY = Math.max(0, Math.floor(y0 / scale));
@@ -2530,6 +2554,34 @@ function otsu1d(v, n) {
     if (between > best) { best = between; thr = t; }
   }
   return { thr, sep: best };
+}
+
+// V45: หาตารางของใบชั่งจากเส้นแนวนอนที่พิมพ์ไว้ — แถวที่ค่ากลางความสว่างมืดกว่าแถวห่างออกไป 4 px ทั้งสองข้างอย่างน้อย 30
+// (เส้นตารางพาดเกินครึ่งความกว้างรูป ลายไม้/ตัวหนังสือไม่ผ่านเกณฑ์นี้) ต้องมีอย่างน้อย 3 เส้น
+// แล้วขยายจากเส้นบนสุด/ล่างสุดออกไปตราบที่ยังสว่างเท่ากระดาษ ไม่เกิน 1.5 ช่องตาราง + เผื่อขอบ 1 ใน 3 ช่อง
+// คืน [y0, y1] ในพิกัดของรูปย่อ หรือ null
+function gridBand(med, n) {
+  const D = 4, lines = [];
+  for (let y = D; y < n - D; y++) {
+    if (Math.min(med[y - D], med[y + D]) - med[y] < 30) continue;
+    const last = lines[lines.length - 1];
+    if (last && y - last[1] <= 3) last[1] = y; else lines.push([y, y]);
+  }
+  if (lines.length < 3) return null;
+  const top = lines[0][0], bot = lines[lines.length - 1][1];
+  const pitch = (bot - top) / (lines.length - 1);
+  if (pitch < n * 0.01) return null;
+  // ความสว่างของกระดาษ = ค่ากลางของแถวระหว่างเส้น
+  const inside = [];
+  for (let y = top; y <= bot; y++) inside.push(med[y]);
+  inside.sort((p, q) => p - q);
+  const paper = inside[inside.length >> 1], floor = paper - 30, reach = Math.round(pitch * 1.5);
+  // เริ่มเดินจากพ้นขอบเบลอของเส้น (D px) ไม่งั้นแถวเงาของเส้นทำให้หยุดทันที
+  let y0 = Math.max(0, top - D), y1 = Math.min(n - 1, bot + D);
+  while (y0 > 0 && top - y0 < reach && med[y0 - 1] >= floor) y0--;
+  while (y1 < n - 1 && y1 - bot < reach && med[y1 + 1] >= floor) y1++;
+  const pad = Math.round(pitch / 3);
+  return [Math.max(0, y0 - pad), Math.min(n - 1, y1 + pad)];
 }
 
 // ช่วงที่ยาวที่สุดของแถวที่ค่าเกิน threshold ยอมให้มีช่วงขาดสั้น ๆ คั่นได้
@@ -4354,7 +4406,7 @@ async function saveFiles(files){
 <div id="quotaLimitModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;z-index:9999;background:rgba(0,0,0,0.6);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);align-items:center;justify-content:center;padding:16px;">
   <div style="background:white;border-radius:22px;max-width:380px;width:100%;padding:28px 24px;box-shadow:0 20px 50px rgba(0,0,0,0.3);text-align:center;">
     <img src="./sad_sloth.jpg" onerror="this.onerror=null;this.src='https://images.unsplash.com/photo-1540573133985-780688d172c7?w=300';" style="width:130px;height:130px;border-radius:50%;object-fit:cover;margin:0 auto 14px;display:block;box-shadow:0 8px 24px rgba(0,0,0,0.12);border:3px solid #FFF;" alt="Sad Sloth" />
-    <h3 style="margin:0 0 10px;font-size:1.2rem;font-weight:700;color:var(--gray-900);">Free API Quota Limit Reached 🦥</h3>
+    <h3 style="margin:0 0 10px;font-size:1.2rem;font-weight:700;color:var(--gray-900);">Free API Quota Limit Reached</h3>
     <p style="margin:0 0 8px;font-size:0.95rem;color:var(--gray-700);line-height:1.5;font-weight:600;">
       Sorry, the free Gemini AI daily quota limit has been exhausted. Please try again tomorrow!
     </p>
