@@ -1,6 +1,8 @@
 # V45 — empty table after ดูใบชั่ง + Manual usable while closed (grill started 2026-12-16)
 
-**Status: grill finished 2026-12-16 — D1 crop built locally (not committed); Q2–Q4 not built**
+**Status: LIVE 2026-12-16** — weight-report 575f089 (md5 live = local; closed `attempt kind:manual` → 429 quota/manual:false checked live,
+logged as device claude-v45-check + 1 Telegram), customshub D146 6f39d78 (deployed, no 🦥 in the build), Kadee 4bbde74 (pushed).
+Not tried on a real iPhone / old Windows.
 
 ## Owner's ask
 1. Tapping ดูใบชั่ง shows no rows in the table; stopped working "yesterday".
