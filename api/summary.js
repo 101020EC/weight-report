@@ -14,7 +14,7 @@
 const crypto = require('crypto');
 const { originOk, ipTag } = require('../lib/guard.js');
 const { cleanAiRead, readlogDoc } = require('../lib/readlog.js');
-const { closedNow, loadSchedule, QUOTA_MSG } = require('../lib/gate.js');
+const { closedNow, isOpen, loadSchedule, QUOTA_MSG } = require('../lib/gate.js');
 const { initializeApp, cert, getApps } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 
@@ -574,6 +574,10 @@ const actions = {
     if (await closedNow(req, kind, Date.now(), String(body.by || '').slice(0, 120))) throw new HttpError(429, QUOTA_MSG, false, { quota: true, manual: false });
     return { ok: true };
   },
+  // customshub D150: Hub asks right after บันทึก whether the app now answers open — quiet (no log, no Telegram)
+  async status() {
+    return { open: await isOpen() };
+  },
   // V42 Q5: the ชั่งน้ำหนัก page's Manual / ดึงจากสรุปผล buttons (set in Hub); only these two flags, never the schedule
   async flags() {
     const s = await loadSchedule();
@@ -594,7 +598,7 @@ const actions = {
   },
 };
 
-const PUBLIC_ACTIONS = new Set(['submit', 'login', 'plates', 'flags', 'attempt']);
+const PUBLIC_ACTIONS = new Set(['submit', 'login', 'plates', 'flags', 'attempt', 'status']);
 const PLATES_TTL_MS = 5 * 60 * 1000;
 const REPORT_INFO_MAX = 100;
 let platesCache = null;

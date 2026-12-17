@@ -98,3 +98,17 @@ test('V45 attempt kind manual: closed → 429 quota manual:false, logged as manu
   setSchedule({ mode: 'open' });
   assert.deepEqual((await call(summary, { action: 'attempt', kind: 'manual' })).body, { ok: true });
 });
+
+test('customshub D150: a change in settings/schedule counts at once (no 60 s copy); status is quiet', async () => {
+  setSchedule({ mode: 'closed' });
+  await withFetch(async (sent) => {
+    const before = [...main.store.keys()].filter(k => k.startsWith('log/')).length;
+    assert.deepEqual((await call(summary, { action: 'status' })).body, { open: false });
+    main.store.set('settings/schedule', { mode: 'open' }); // Hub writes; no _reset()
+    assert.deepEqual((await call(summary, { action: 'status' })).body, { open: true });
+    main.store.set('settings/schedule', { mode: 'closed' });
+    assert.deepEqual((await call(summary, { action: 'status' })).body, { open: false });
+    assert.equal(sent.length, 0, 'no Telegram');
+    assert.equal([...main.store.keys()].filter(k => k.startsWith('log/')).length, before, 'nothing logged');
+  });
+});
